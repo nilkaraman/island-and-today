@@ -54,8 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TaskStore.shared.rolloverUnfinished()
-        // Pull what the iPhone changed every minute; local edits push at once.
-        CloudSync.shared.start(polling: 60)
+        // Pull what the iPhone changed every 30 s; local edits push at once.
+        CloudSync.shared.start(polling: 30)
+        // Also sync when the Mac wakes from sleep.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in CloudSync.shared.sync() }
+        }
         controller = IslandController(model: model)
         controller?.show()
 
