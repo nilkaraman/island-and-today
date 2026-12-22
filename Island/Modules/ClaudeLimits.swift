@@ -94,7 +94,7 @@ actor ClaudeLimitsClient {
             nextAllowed = now.addingTimeInterval(120)
             return nil
         case 429:
-            let wait = (http.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init) ?? 600
+            let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap { Double($0) } ?? 600
             nextAllowed = now.addingTimeInterval(max(60, wait))
             return fresh(now)
         default:
