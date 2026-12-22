@@ -51,6 +51,8 @@ struct SettingsView: View {
                 Toggle("Show today's events in the island", isOn: $settings.showCalendar)
                 Stepper("Count down \(settings.remindMinutes) min before an event", value: $settings.remindMinutes, in: 1...60)
                     .onChange(of: settings.remindMinutes) { model.calendar.reload() }
+                Toggle("Open the island with the event when it is close", isOn: $settings.meetingAlerts)
+                    .disabled(!settings.showCalendar)
                 if model.calendar.access != .granted {
                     Button("Allow calendar access") { model.calendar.requestAccess() }
                 }

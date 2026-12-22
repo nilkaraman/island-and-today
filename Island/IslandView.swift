@@ -122,7 +122,11 @@ struct CompactIsland: View {
             .padding(.horizontal, 12)
             .frame(height: model.baseSize.height)
 
-            if let banner = model.banner {
+            if let alert = model.meetingAlert {
+                MeetingAlertView(alert: alert, model: model)
+                    .frame(height: 56)
+                    .transition(.opacity)
+            } else if let banner = model.banner {
                 Label(banner.text, systemImage: banner.symbol)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)

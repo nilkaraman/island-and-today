@@ -192,6 +192,11 @@ app, plus the IslandOS ideas:
 Compact: wings show a running focus timer, else music. Hover → one-line
 peek of the next task. Click → full panel. Esc / click outside → closes.
 
+When an event in the Calendar app is close (10 min by default, set in
+Settings → Calendar), the island drops down with its title, a countdown and a
+Join button for video calls, and again when it starts. It stays inside the
+island: nothing goes to Notification Center.
+
 ```
 ./island.sh            # build Release, install to /Applications, open
 ./island.sh focus      # …and open expanded on a tab

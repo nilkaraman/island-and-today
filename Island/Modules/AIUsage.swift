@@ -84,6 +84,11 @@ actor UsageScanner {
     private struct Usage { var input: Int; var cacheRead: Int; var output: Int; var date: Date; var model: String }
 
     private var offsets: [String: UInt64] = [:]
+    /// Start of the newest 5-hour block, kept between scans. Re-deriving it
+    /// each time from whatever replies were still in the read window made the
+    /// boundaries slide as the window moved, so the reset time drifted by
+    /// hours during a long working day.
+    private var blockStart: Date?
     /// Keyed by message id: Claude Code writes one line per content block,
     /// each repeating the reply's usage, so the last line of a reply wins.
     private var replies: [String: Usage] = [:]
@@ -98,9 +103,9 @@ actor UsageScanner {
         let cal = Calendar.current
         let now = Date()
         let dayStart = cal.startOfDay(for: now)
-        // A session can start before midnight, so read back far enough to
-        // see where the current one began, not just today.
-        let since = min(dayStart, now.addingTimeInterval(-2 * ClaudeUsage.sessionLength))
+        // Read back two days: far enough to find a 5-hour gap (a night's
+        // sleep, usually), which is the one place a block is known to begin.
+        let since = min(dayStart, now.addingTimeInterval(-48 * 3600))
         replies = replies.filter { $0.value.date >= since }
 
         let fm = FileManager.default
@@ -142,10 +147,22 @@ actor UsageScanner {
         snap.topModel = byModel.max { $0.value < $1.value }?.key
 
         // Walk the replies in time order, opening a new 5-hour block whenever
-        // one arrives after the previous block ran out.
-        var start: Date?
+        // one arrives after the previous block ran out. Blocks chain, so the
+        // walk has to start where a block really began: the block found last
+        // time, or else the first reply after a gap of five hours or more,
+        // which opens a block whatever came before it.
+        let sorted = replies.values.sorted { $0.date < $1.date }
+        var start = blockStart
+        var first = sorted.startIndex
+        if start == nil,
+           let gap = sorted.indices.last(where: { i in
+               i > sorted.startIndex && sorted[i].date.timeIntervalSince(sorted[i - 1].date) >= ClaudeUsage.sessionLength
+           }) {
+            first = gap
+        }
         var tokens = 0, count = 0
-        for u in replies.values.sorted(by: { $0.date < $1.date }) {
+        for u in sorted[first...] {
+            if let s = start, u.date < s { continue }
             if start == nil || u.date >= start!.addingTimeInterval(ClaudeUsage.sessionLength) {
                 start = cal.dateInterval(of: .hour, for: u.date)?.start ?? u.date
                 tokens = 0
@@ -154,6 +171,7 @@ actor UsageScanner {
             tokens += u.input + u.output
             count += 1
         }
+        blockStart = start
         if let start, now < start.addingTimeInterval(ClaudeUsage.sessionLength) {
             snap.sessionStart = start
             snap.sessionTokens = tokens
