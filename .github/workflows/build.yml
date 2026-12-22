@@ -48,6 +48,15 @@ jobs:
           screencapture -x shots/system-tab.png || true
           kill $PID || true
           ls -la shots
+          # Top-centre crops, printed so they can be read from the log.
+          for f in meeting-alert system-tab; do
+            [ -f shots/$f.png ] || continue
+            W=$(sips -g pixelWidth shots/$f.png | awk '/pixelWidth/{print $2}')
+            CW=$(( W < 1200 ? W : 1200 )); OX=$(( (W - CW) / 2 ))
+            sips --cropToHeightWidth 420 $CW --cropOffset 0 $OX shots/$f.png --out shots/$f-top.png >/dev/null
+            sips -s format jpeg -s formatOptions 70 shots/$f-top.png --out shots/$f-top.jpg >/dev/null
+            echo "BEGIN-SHOT $f"; base64 -i shots/$f-top.jpg; echo "END-SHOT $f"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
