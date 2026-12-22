@@ -9,21 +9,22 @@ on:
 
 jobs:
   apple:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
+          # The glass style uses macOS 26 APIs, so the newest Xcode is needed.
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           brew install xcodegen
           xcodebuild -version
           cp Config/FirebaseKey.swift.example Shared/FirebaseKey.swift
           xcodegen generate
       - name: Island (macOS)
         run: |
-          set -o pipefail
-          xcodebuild -project TodayWidget.xcodeproj -target Island -configuration Debug -sdk macosx \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | grep -E "error|warning: .*\.swift|BUILD" || true
           xcodebuild -project TodayWidget.xcodeproj -target Island -configuration Debug -sdk macosx \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" -quiet build
       - name: Today (iOS Simulator)
