@@ -1,0 +1,47 @@
+# Compile check for the Mac island, the iPhone app and the Android island.
+# No signing and no secrets: the Firebase key is the example placeholder.
+name: Build
+
+on:
+  push:
+    branches: ['ci/**']
+  workflow_dispatch:
+
+jobs:
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+          cp Config/FirebaseKey.swift.example Shared/FirebaseKey.swift
+          xcodegen generate
+      - name: Island (macOS)
+        run: |
+          set -o pipefail
+          xcodebuild -project TodayWidget.xcodeproj -target Island -configuration Debug -sdk macosx \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | grep -E "error|warning: .*\.swift|BUILD" || true
+          xcodebuild -project TodayWidget.xcodeproj -target Island -configuration Debug -sdk macosx \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" -quiet build
+      - name: Today (iOS Simulator)
+        run: |
+          xcodebuild -project TodayWidget.xcodeproj -scheme Today -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -quiet build
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Island (Android)
+        working-directory: Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
