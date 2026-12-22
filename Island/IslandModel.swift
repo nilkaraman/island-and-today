@@ -232,6 +232,18 @@ final class IslandModel {
         }
     }
 
+    /// A sample event nine minutes away with a call link, for
+    /// `-IslandPreviewAlert`. Never stored and never sent anywhere.
+    func previewMeetingAlert() {
+        let start = Date().addingTimeInterval(9 * 60)
+        let sample = CalendarFeed.Event(
+            id: "preview", title: "Design review with the client", start: start,
+            end: start.addingTimeInterval(45 * 60), isAllDay: false, color: .orange,
+            location: nil, joinURL: URL(string: "https://meet.google.com/")
+        )
+        showMeeting(sample, .upcoming)
+    }
+
     func dismissMeetingAlert() {
         guard meetingAlert != nil else { return }
         withAnimation(IslandMotion.spring(opening: false, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
