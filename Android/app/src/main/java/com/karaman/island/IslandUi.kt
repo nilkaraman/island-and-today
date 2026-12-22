@@ -102,6 +102,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val White = Color.White
 private val Dim = Color.White.copy(alpha = 0.55f)
@@ -573,10 +574,19 @@ private fun ClaudeTab() {
             if (live) {
                 val fmt = DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
                 Text("Resets at ${fmt.format(end)}", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Session started ${fmt.format(start)}", color = Dim, fontSize = 12.sp)
+                Text(
+                    if (c.exact) "Session started ${fmt.format(start)} · from your Claude account"
+                    else "Session started ${fmt.format(start)} · estimated",
+                    color = Dim, fontSize = 12.sp,
+                )
+                c.sessionPercent?.let { Stat("Limit used", "${it.roundToInt()}% of this session") }
                 Stat("This session", "${compact(c.sessionTokens)} tokens · ${c.sessionReplies} replies")
             } else {
                 Text("Your next message starts a 5-hour session", color = White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            c.weekPercent?.let { week ->
+                val day = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(java.time.ZoneId.systemDefault())
+                Stat("This week", "${week.roundToInt()}% used" + (c.weekResets?.let { " · resets ${day.format(it)}" } ?: ""))
             }
             Stat("Today", "${compact(c.dayTokens)} tokens · ${compact(c.dayOutput)} out · ${c.dayReplies} replies")
             if (c.model.isNotEmpty()) Stat("Mostly", c.model)

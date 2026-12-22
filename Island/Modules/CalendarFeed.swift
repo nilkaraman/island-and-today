@@ -34,6 +34,17 @@ final class CalendarFeed {
 
     weak var settings: IslandSettings?
 
+    enum AlertKind: Equatable { case upcoming, starting }
+    /// Called once per event when its reminder window opens, and once when
+    /// it starts. The island shows these itself; nothing goes to Notification Center.
+    var onAlert: ((Event, AlertKind) -> Void)?
+    /// "id|upcoming" / "id|starting" already shown, so a reload or a wake
+    /// from sleep never repeats one.
+    private var alerted: Set<String> = []
+    /// How long after its start an event still gets its "starting" alert,
+    /// e.g. when the Mac wakes a minute late.
+    private static let startGrace: TimeInterval = 120
+
     private let store = EKEventStore()
     private var timer: Timer?
 
@@ -83,7 +94,33 @@ final class CalendarFeed {
             }
             .map(Self.event)
         if fresh != today { withAnimation(.spring(response: 0.35, dampingFraction: 1)) { today = fresh } }
+        alerted = alerted.filter { key in today.contains { key.hasPrefix($0.id + "|") } }
         arm()
+        checkAlerts()
+    }
+
+    /// Fires the alert whose moment has come: the event that just started,
+    /// else the one whose reminder window just opened. Also catches up after
+    /// launch or sleep, inside the window rather than at its exact edge.
+    private func checkAlerts(at date: Date = .now) {
+        guard settings?.showCalendar ?? true, settings?.meetingAlerts ?? true, let onAlert else { return }
+        let lead = TimeInterval(remindMinutes * 60)
+        let timed = today.filter { !$0.isAllDay }
+        func key(_ e: Event, _ kind: AlertKind) -> String { e.id + (kind == .starting ? "|starting" : "|upcoming") }
+
+        let starting = timed.filter { $0.start <= date && date < min($0.end, $0.start.addingTimeInterval(Self.startGrace)) }
+            .filter { !alerted.contains(key($0, .starting)) }
+        if let e = starting.first {
+            for s in starting { alerted.insert(key(s, .starting)); alerted.insert(key(s, .upcoming)) }
+            onAlert(e, .starting)
+            return
+        }
+        let upcoming = timed.filter { $0.start > date && $0.start.timeIntervalSince(date) <= lead }
+            .filter { !alerted.contains(key($0, .upcoming)) }
+        if let e = upcoming.first {
+            for u in upcoming { alerted.insert(key(u, .upcoming)) }
+            onAlert(e, .upcoming)
+        }
     }
 
     // MARK: - What the island shows
@@ -119,6 +156,7 @@ final class CalendarFeed {
                 guard let self else { return }
                 withAnimation(IslandMotion.spring(opening: true, reduceMotion: false)) { self.tick += 1 }
                 self.arm()
+                self.checkAlerts()
             }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -283,5 +321,64 @@ struct MeetingWing: View {
                 .foregroundStyle(event.color)
             }
         }
+    }
+}
+
+/// The island's own heads-up for an event: drops down under the notch with
+/// the title, how long until it starts and a Join button for video calls.
+struct MeetingAlertView: View {
+    let alert: MeetingAlert
+    let model: IslandModel
+
+    var body: some View {
+        let event = alert.event
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(event.color)
+                    .frame(width: 4, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(Self.subtitle(event, at: context.date))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if let url = event.joinURL {
+                    Button("Join") {
+                        NSWorkspace.shared.open(url)
+                        model.dismissMeetingAlert()
+                    }
+                    .buttonStyle(ChipStyle())
+                }
+                Button {
+                    model.dismissMeetingAlert()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(.white.opacity(0.12)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    /// "in 9 min · 14:30" before it starts, "now · until 15:00" once it has.
+    static func subtitle(_ event: CalendarFeed.Event, at date: Date) -> String {
+        let time = event.start.formatted(.dateTime.hour().minute())
+        if event.isNow(date) {
+            return "now · until \(event.end.formatted(.dateTime.hour().minute()))"
+        }
+        let minutes = Int((event.start.timeIntervalSince(date) / 60).rounded(.up))
+        return minutes <= 1 ? "in 1 min · \(time)" : "in \(minutes) min · \(time)"
     }
 }

@@ -238,6 +238,10 @@ final class CloudSync: ObservableObject {
             "sessionTokens": ["integerValue": String(s.sessionTokens)],
             "sessionReplies": ["integerValue": String(s.sessionReplies)],
             "model": ["stringValue": s.topModel ?? ""],
+            "exact": ["booleanValue": s.exact],
+            "sessionPercent": s.sessionPercent.map { ["doubleValue": $0] as [String: Any] } ?? ["nullValue": NSNull()],
+            "weekPercent": s.weekPercent.map { ["doubleValue": $0] as [String: Any] } ?? ["nullValue": NSNull()],
+            "weekResets": s.weekResets.map { ["timestampValue": Self.timestamp($0)] as [String: Any] } ?? ["nullValue": NSNull()],
         ]
         if let start = s.sessionStart, let end = s.sessionEnd {
             fields["sessionStart"] = ["timestampValue": Self.timestamp(start)]

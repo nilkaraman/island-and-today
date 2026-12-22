@@ -59,6 +59,12 @@ final class IslandSettings {
     var showCalendar: Bool { didSet { defaults.set(showCalendar, forKey: "showCalendar") } }
     /// How many minutes before an event the notch starts counting down to it.
     var remindMinutes: Int { didSet { defaults.set(remindMinutes, forKey: "remindMinutes") } }
+    /// Drop the island down with the event when the countdown starts and
+    /// again when it begins. Inside the island only; never a notification.
+    var meetingAlerts: Bool { didSet { defaults.set(meetingAlerts, forKey: "meetingAlerts") } }
+    /// Read the session and weekly limits from the Claude account Claude Code
+    /// is signed in to, instead of estimating them from its logs.
+    var claudeAccountLimits: Bool { didSet { defaults.set(claudeAccountLimits, forKey: "claudeAccountLimits") } }
 
     // Size — every length of the island, adjustable live from Settings.
     /// How far the side wings reach out from the notch while something is live.
@@ -100,6 +106,8 @@ final class IslandSettings {
             "haptics": true,
             "showCalendar": true,
             "remindMinutes": 10,
+            "meetingAlerts": true,
+            "claudeAccountLimits": true,
         ].merging(Self.sizeDefaults.mapValues { $0 as Any }) { a, _ in a })
         accent = IslandAccent(rawValue: defaults.string(forKey: "accent") ?? "") ?? .blue
         style = IslandStyle(rawValue: defaults.string(forKey: "style") ?? "") ?? .apple
@@ -112,6 +120,8 @@ final class IslandSettings {
         haptics = defaults.bool(forKey: "haptics")
         showCalendar = defaults.bool(forKey: "showCalendar")
         remindMinutes = defaults.integer(forKey: "remindMinutes")
+        meetingAlerts = defaults.bool(forKey: "meetingAlerts")
+        claudeAccountLimits = defaults.bool(forKey: "claudeAccountLimits")
         wingWidth = defaults.double(forKey: "wingWidth")
         expandedWidth = defaults.double(forKey: "expandedWidth")
         expandedHeight = defaults.double(forKey: "expandedHeight")

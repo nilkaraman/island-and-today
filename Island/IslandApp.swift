@@ -79,6 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.open(tab)
         }
         if defaults.bool(forKey: "IslandSelfTest") { controller?.selfTest() }
+        // `--args -IslandPreviewAlert YES` shows a made-up meeting alert, to
+        // check its look without waiting for a real event.
+        if defaults.bool(forKey: "IslandPreviewAlert") { model.previewMeetingAlert() }
     }
 
     /// Double-clicking Island in Applications or Launchpad while it already

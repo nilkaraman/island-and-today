@@ -51,9 +51,24 @@ struct SettingsView: View {
                 Toggle("Show today's events in the island", isOn: $settings.showCalendar)
                 Stepper("Count down \(settings.remindMinutes) min before an event", value: $settings.remindMinutes, in: 1...60)
                     .onChange(of: settings.remindMinutes) { model.calendar.reload() }
+                Toggle("Open the island with the event when it is close", isOn: $settings.meetingAlerts)
+                    .disabled(!settings.showCalendar)
                 if model.calendar.access != .granted {
                     Button("Allow calendar access") { model.calendar.requestAccess() }
                 }
+            }
+
+            Section {
+                Toggle("Read exact limits from my Claude account", isOn: $settings.claudeAccountLimits)
+                if settings.claudeAccountLimits, let problem = model.claude.limitsProblem {
+                    Text(Self.describe(problem))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Claude")
+            } footer: {
+                Text("Uses the sign-in Claude Code keeps on this Mac; macOS asks once whether Island may read it. It is only sent to Anthropic. Off, the reset time is estimated from Claude Code's logs and misses use on claude.ai.")
             }
 
             Section {
@@ -91,6 +106,14 @@ struct SettingsView: View {
         .frame(width: 460)
         .frame(minHeight: 520)
         .onAppear { launchAtLogin = settings.launchAtLogin }
+    }
+
+    static func describe(_ problem: ClaudeLimitsClient.Problem) -> String {
+        switch problem {
+        case .noSignIn: "Claude Code is not signed in on this Mac, or macOS was told not to share its sign-in. Showing the estimate."
+        case .expired: "The Claude Code sign-in has expired; it renews the next time you use Claude Code. Showing the estimate."
+        case .unavailable: "Claude's servers did not answer just now. Showing the estimate."
+        }
     }
 
     private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {

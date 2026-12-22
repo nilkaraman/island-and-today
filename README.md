@@ -192,6 +192,11 @@ app, plus the IslandOS ideas:
 Compact: wings show a running focus timer, else music. Hover → one-line
 peek of the next task. Click → full panel. Esc / click outside → closes.
 
+When an event in the Calendar app is close (10 min by default, set in
+Settings → Calendar), the island drops down with its title, a countdown and a
+Join button for video calls, and again when it starts. It stays inside the
+island: nothing goes to Notification Center.
+
 ```
 ./island.sh            # build Release, install to /Applications, open
 ./island.sh focus      # …and open expanded on a tab
@@ -218,6 +223,12 @@ REST API (`Shared/CloudSync.swift`, `Android/.../CloudSync.kt`); no Firebase SDK
 - **Install on iPhone:** plug it in, unlock, tap Trust, then `./iphone.sh`.
 - **Claude Code usage** on the Mac island's System tab: `Island/Modules/AIUsage.swift`
   reads `~/.claude/projects/**/*.jsonl` locally.
+  With Settings → Claude → *Read exact limits* (on by default) the session reset
+  time, the share of the 5-hour limit used and the weekly limit come from the
+  Claude account Claude Code is signed in to (`Island/Modules/ClaudeLimits.swift`),
+  so use on claude.ai counts too. It reuses Claude Code's sign-in from the
+  Keychain (macOS asks once), sends it only to Anthropic, and never refreshes it.
+  Without it, the reset time is estimated from the logs.
 
 ## Android tablet island
 

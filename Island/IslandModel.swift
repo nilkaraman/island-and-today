@@ -67,13 +67,18 @@ final class IslandModel {
     /// A short message the island drops down to say on its own — a focus
     /// session ending, mostly. Cleared after a few seconds.
     var banner: Banner?
+    /// An event that is close, shown under the notch until it is dismissed,
+    /// opened or times out.
+    private(set) var meetingAlert: MeetingAlert?
 
     init() {
         focus.settings = settings
         focus.onFinish = { [weak self] phase in self?.focusFinished(phase) }
         music.start()
         calendar.settings = settings
+        calendar.onAlert = { [weak self] event, kind in self?.showMeeting(event, kind) }
         calendar.start()
+        claude.settings = settings
         claude.startBackground()
         if settings.clipboardEnabled { clipboard.start() }
     }
@@ -90,7 +95,7 @@ final class IslandModel {
 
     /// Wings exist only while something is live; otherwise the island is the
     /// notch itself and nothing more.
-    var showsWings: Bool { activity != .none || banner != nil }
+    var showsWings: Bool { activity != .none || banner != nil || meetingAlert != nil }
 
     /// The notch on a Mac that has one; on any other display, the pill the
     /// user sized in Settings.
@@ -105,6 +110,9 @@ final class IslandModel {
         let wing = settings.wingWidth
         switch state {
         case .compact:
+            if meetingAlert != nil {
+                return CGSize(width: base.width + max(wing, 130) * 2, height: base.height + 56)
+            }
             return CGSize(width: base.width + (showsWings ? wing * 2 : 0), height: base.height + (banner != nil ? 30 : 0))
         case .peek:
             return CGSize(width: base.width + wing * 2 + 40, height: base.height + 46)
@@ -125,7 +133,9 @@ final class IslandModel {
     var cornerBottom: CGFloat {
         let r = settings.roundness
         switch state {
-        case .compact: return banner == nil ? min(r, 10) : min(r, 16)
+        case .compact:
+            if meetingAlert != nil { return min(r, 22) }
+            return banner == nil ? min(r, 10) : min(r, 16)
         case .peek: return min(r, 18)
         case .expanded: return r
         }
@@ -140,7 +150,8 @@ final class IslandModel {
 
     func hover(_ inside: Bool) {
         switch (state, inside) {
-        case (.compact, true) where settings.hoverToPeek:
+        // The alert already says what is next; peeking would only hide it.
+        case (.compact, true) where settings.hoverToPeek && meetingAlert == nil:
             set(.peek)
         case (.peek, false):
             set(.compact)
@@ -156,7 +167,9 @@ final class IslandModel {
     static var lastReason = ""
 
     func open(_ tab: IslandTab? = nil) {
-        if let tab { select(tab) }
+        // Clicking the meeting alert opens the day it belongs to.
+        if let tab { select(tab) } else if meetingAlert != nil { select(.today) }
+        meetingAlert = nil
         set(.expanded)
     }
 
@@ -201,6 +214,43 @@ final class IslandModel {
         ))
     }
 
+    // MARK: - Calendar
+
+    private func showMeeting(_ event: CalendarFeed.Event, _ kind: CalendarFeed.AlertKind) {
+        if settings.haptics { Haptics.tap(strong: kind == .starting) }
+        let alert = MeetingAlert(event: event, kind: kind)
+        withAnimation(IslandMotion.spring(opening: true, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, style: settings.style)) {
+            meetingAlert = alert
+        }
+        let id = alert.id
+        // Long enough to notice from across the desk; the starting one longer.
+        let seconds: Double = kind == .starting ? 90 : 25
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard self.meetingAlert?.id == id else { return }
+            self.dismissMeetingAlert()
+        }
+    }
+
+    /// A sample event nine minutes away with a call link, for
+    /// `-IslandPreviewAlert`. Never stored and never sent anywhere.
+    func previewMeetingAlert() {
+        let start = Date().addingTimeInterval(9 * 60)
+        let sample = CalendarFeed.Event(
+            id: "preview", title: "Design review with the client", start: start,
+            end: start.addingTimeInterval(45 * 60), isAllDay: false, color: .orange,
+            location: nil, joinURL: URL(string: "https://meet.google.com/")
+        )
+        showMeeting(sample, .upcoming)
+    }
+
+    func dismissMeetingAlert() {
+        guard meetingAlert != nil else { return }
+        withAnimation(IslandMotion.spring(opening: false, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+            meetingAlert = nil
+        }
+    }
+
     func show(_ banner: Banner) {
         withAnimation(IslandMotion.spring(opening: true, reduceMotion: false, style: settings.style)) { self.banner = banner }
         let id = banner.id
@@ -210,6 +260,12 @@ final class IslandModel {
             withAnimation(IslandMotion.spring(opening: false, reduceMotion: false)) { self.banner = nil }
         }
     }
+}
+
+struct MeetingAlert: Equatable, Identifiable {
+    let id = UUID()
+    var event: CalendarFeed.Event
+    var kind: CalendarFeed.AlertKind
 }
 
 struct Banner: Equatable, Identifiable {
