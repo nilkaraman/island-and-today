@@ -40,6 +40,8 @@ final class NowPlaying {
     /// Dominant color extracted from the album artwork, or a harmonic fallback.
     private(set) var dominantColor: Color?
     private var colorCache: [String: Color] = [:]
+    /// Artwork whose colour is being worked out right now.
+    private var colorInFlight: Set<String> = []
 
     var isPlaying: Bool { track?.isPlaying == true }
 
@@ -126,47 +128,64 @@ final class NowPlaying {
     func next() { send("next track") }
     func previous() { send("previous track") }
 
+    private func colorKey(for track: Track) -> String {
+        track.artworkURL?.absoluteString ?? "\(track.artist)-\(track.title)"
+    }
+
     private func updateDominantColor(for track: Track?) {
         guard let track else {
             dominantColor = nil
             return
         }
-        let cacheKey = track.artworkURL?.absoluteString ?? "\(track.artist)-\(track.title)"
-        if let cached = colorCache[cacheKey] {
+        let key = colorKey(for: track)
+        if let cached = colorCache[key] {
             if dominantColor != cached { dominantColor = cached }
             return
         }
-
-        if let url = track.artworkURL {
-            Task.detached(priority: .utility) { [weak self, url, cacheKey] in
-                guard let data = try? Data(contentsOf: url),
-                      let image = NSImage(data: data) else {
-                    await MainActor.run { self?.applyFallbackColor(key: cacheKey, artist: track.artist, title: track.title) }
-                    return
-                }
-                let color = Self.extractColor(from: image)
-                await MainActor.run {
-                    self?.colorCache[cacheKey] = color
-                    if self?.track?.artworkURL == url {
-                        withAnimation(.easeInOut(duration: 0.35)) {
-                            self?.dominantColor = color
-                        }
-                    }
-                }
+        guard let url = track.artworkURL else {
+            applyColor(Self.fallbackColor(artist: track.artist, title: track.title), key: key)
+            return
+        }
+        // One download per artwork, however many polls arrive while it runs.
+        guard !colorInFlight.contains(key) else { return }
+        colorInFlight.insert(key)
+        let artist = track.artist
+        let title = track.title
+        Task.detached(priority: .utility) { [weak self] in
+            var color = Self.fallbackColor(artist: artist, title: title)
+            let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 8)
+            if let result = try? await URLSession.shared.data(for: request),
+               let image = NSImage(data: result.0) {
+                color = Self.extractColor(from: image)
             }
-        } else {
-            applyFallbackColor(key: cacheKey, artist: track.artist, title: track.title)
+            await self?.finishColor(color, key: key)
         }
     }
 
-    private func applyFallbackColor(key: String, artist: String, title: String) {
-        let hash = abs((artist + title).hashValue)
-        let hue = Double(hash % 360) / 360.0
-        let color = Color(hue: hue, saturation: 0.7, brightness: 0.9)
+    private func finishColor(_ color: Color, key: String) {
+        colorInFlight.remove(key)
+        applyColor(color, key: key)
+    }
+
+    /// Caches the colour for its artwork, and shows it only while that song is
+    /// still the one playing, so a slow download never repaints the next song.
+    private func applyColor(_ color: Color, key: String) {
         colorCache[key] = color
+        guard let track, colorKey(for: track) == key, dominantColor != color else { return }
         withAnimation(.easeInOut(duration: 0.35)) {
             dominantColor = color
         }
+    }
+
+    /// A steady hue per song for players that give no artwork (Music).
+    /// `hashValue` is reseeded on every launch, so the colour would change each
+    /// time, and `abs(Int.min)` traps; FNV-1a over the UTF-8 bytes does neither.
+    nonisolated private static func fallbackColor(artist: String, title: String) -> Color {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in (artist + "\u{1F}" + title).utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x100000001b3
+        }
+        return Color(hue: Double(hash % 360) / 360.0, saturation: 0.7, brightness: 0.9)
     }
 
     nonisolated private static func extractColor(from image: NSImage) -> Color {
@@ -223,18 +242,19 @@ final class NowPlaying {
     }
 
     func seek(to seconds: Double) {
-        guard let player = track?.player ?? runningPlayers.first else { return }
-        if var current = track {
-            current.position = seconds
-            current.readAt = Date()
-            self.track = current
-        }
-        let posStr = String(format: "%.1f", seconds).replacingOccurrences(of: ",", with: ".")
-        worker.run("tell application \"\(player.rawValue)\" to set player position to \(posStr)") { [weak self] in
+        // A track with no known length, or a NaN from a zero-width bar, would
+        // otherwise send the player back to 0:00 or an invalid script.
+        guard let current = track, current.duration > 0, seconds.isFinite else { return }
+        let target = min(max(0, seconds), current.duration)
+        var moved = current
+        moved.position = target
+        moved.readAt = Date()
+        track = moved
+        let posStr = String(format: "%.1f", target).replacingOccurrences(of: ",", with: ".")
+        worker.run("tell application \"\(current.player.rawValue)\" to set player position to \(posStr)") { [weak self] in
             self?.poll()
         }
     }
-
 
     /// Brings the player forward on the song that is playing: Spotify opens
     /// the track's own page, Music scrolls its library to the track.
@@ -502,18 +522,15 @@ struct MusicScrubber: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
+                                guard let target = seekTarget(value.location.x, width: geo.size.width) else { return }
                                 isDragging = true
-                                let clampedX = max(0, min(geo.size.width, value.location.x))
-                                let newProgress = Double(clampedX / geo.size.width)
-                                dragPosition = newProgress * track.duration
+                                dragPosition = target
                             }
                             .onEnded { value in
-                                let clampedX = max(0, min(geo.size.width, value.location.x))
-                                let newProgress = Double(clampedX / geo.size.width)
-                                let target = newProgress * track.duration
+                                defer { isDragging = false }
+                                guard let target = seekTarget(value.location.x, width: geo.size.width) else { return }
                                 music.seek(to: target)
                                 Haptics.tap()
-                                isDragging = false
                             }
                     )
                 }
@@ -532,6 +549,13 @@ struct MusicScrubber: View {
                 .foregroundStyle(.white.opacity(isDragging ? 0.85 : 0.5))
             }
         }
+    }
+
+    /// Seconds under the pointer, or nil while the bar has no width yet or
+    /// the player has not reported the song's length.
+    private func seekTarget(_ x: CGFloat, width: CGFloat) -> Double? {
+        guard width > 0, track.duration > 0 else { return nil }
+        return Double(max(0, min(width, x)) / width) * track.duration
     }
 
     private func clock(_ seconds: Double) -> String {

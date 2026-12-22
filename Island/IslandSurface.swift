@@ -15,7 +15,7 @@ struct IslandSurface<S: Shape>: View {
     /// The Settings previews sit on a painted backdrop inside a window, so
     /// the pre-Tahoe blur there must sample the window, not the desktop.
     var withinWindow: Bool = false
-    /// Ambient backlight glow (e.g. from playing music or accent)
+    /// Ambient backlight glow (e.g. from playing music), shown while open.
     var ambientGlow: Color? = nil
 
     var body: some View {
@@ -26,14 +26,16 @@ struct IslandSurface<S: Shape>: View {
         }
     }
 
+    /// Only when open: the resting panel has 2 pt of slack around the island,
+    /// so a 16 pt blur there is cut off into a hard coloured rim around the notch.
     @ViewBuilder
     private var glowLayer: some View {
-        if let ambientGlow {
+        if let ambientGlow, !resting {
             shape
                 .fill(ambientGlow)
-                .blur(radius: resting ? 16 : 28)
-                .opacity(resting ? 0.35 : 0.48)
-                .offset(y: resting ? 2 : 6)
+                .blur(radius: 28)
+                .opacity(0.48)
+                .offset(y: 6)
         }
     }
 
