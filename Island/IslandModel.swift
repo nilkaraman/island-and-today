@@ -78,6 +78,7 @@ final class IslandModel {
         calendar.settings = settings
         calendar.onAlert = { [weak self] event, kind in self?.showMeeting(event, kind) }
         calendar.start()
+        claude.settings = settings
         claude.startBackground()
         if settings.clipboardEnabled { clipboard.start() }
     }

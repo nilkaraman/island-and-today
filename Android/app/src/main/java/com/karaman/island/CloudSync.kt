@@ -177,6 +177,14 @@ object CloudSync {
         }
         val f = doc.optJSONObject("fields") ?: return
         fun n(k: String) = f.optJSONObject(k)?.optString("integerValue")?.toLongOrNull() ?: 0L
+        fun d(k: String): Double? {
+            val o = f.optJSONObject(k) ?: return null
+            return when {
+                o.has("doubleValue") -> o.optDouble("doubleValue")
+                o.has("integerValue") -> o.optString("integerValue").toDoubleOrNull()
+                else -> null
+            }
+        }
         IslandHub.claude = ClaudeStatus(
             dayTokens = n("dayTokens"),
             dayOutput = n("dayOutput"),
@@ -187,6 +195,10 @@ object CloudSync {
             sessionEnd = ts(f, "sessionEnd"),
             model = f.optJSONObject("model")?.optString("stringValue").orEmpty(),
             updatedAt = ts(f, "updatedAt"),
+            exact = f.optJSONObject("exact")?.optBoolean("booleanValue") ?: false,
+            sessionPercent = d("sessionPercent"),
+            weekPercent = d("weekPercent"),
+            weekResets = ts(f, "weekResets"),
         )
     }
 

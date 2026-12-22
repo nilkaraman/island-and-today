@@ -223,6 +223,12 @@ REST API (`Shared/CloudSync.swift`, `Android/.../CloudSync.kt`); no Firebase SDK
 - **Install on iPhone:** plug it in, unlock, tap Trust, then `./iphone.sh`.
 - **Claude Code usage** on the Mac island's System tab: `Island/Modules/AIUsage.swift`
   reads `~/.claude/projects/**/*.jsonl` locally.
+  With Settings → Claude → *Read exact limits* (on by default) the session reset
+  time, the share of the 5-hour limit used and the weekly limit come from the
+  Claude account Claude Code is signed in to (`Island/Modules/ClaudeLimits.swift`),
+  so use on claude.ai counts too. It reuses Claude Code's sign-in from the
+  Keychain (macOS asks once), sends it only to Anthropic, and never refreshes it.
+  Without it, the reset time is estimated from the logs.
 
 ## Android tablet island
 

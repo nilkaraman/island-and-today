@@ -23,19 +23,50 @@ final class ClaudeUsage {
         var sessionStart: Date?
         var sessionTokens = 0
         var sessionReplies = 0
+        /// True when the session and week below come from Claude's servers
+        /// (they then include claude.ai and the desktop app), false when the
+        /// session is estimated from Claude Code's logs alone.
+        var exact = false
+        /// Share of the 5-hour limit used, 0…100. Only known when `exact`.
+        var sessionPercent: Double?
+        var weekPercent: Double?
+        var weekResets: Date?
+        var opusWeekPercent: Double?
 
         var total: Int { input + cacheRead + output }
         var sessionEnd: Date? { sessionStart?.addingTimeInterval(ClaudeUsage.sessionLength) }
 
         func isLive(at now: Date) -> Bool { sessionEnd.map { now < $0 } ?? false }
+
+        /// Replaces the estimated session with the server's, and adds the week.
+        mutating func apply(_ limits: ClaudeLimits, now: Date = Date()) {
+            exact = true
+            if let session = limits.session, let reset = session.resetsAt, reset > now {
+                sessionStart = reset.addingTimeInterval(-ClaudeUsage.sessionLength)
+                sessionPercent = session.percent
+            } else {
+                sessionStart = nil
+                sessionPercent = nil
+                sessionTokens = 0
+                sessionReplies = 0
+            }
+            weekPercent = limits.week?.percent
+            weekResets = limits.week?.resetsAt
+            opusWeekPercent = limits.weekOpus?.percent
+        }
     }
 
     nonisolated static let sessionLength: TimeInterval = 5 * 3600
 
     private(set) var today = Snapshot()
     private(set) var available = FileManager.default.fileExists(atPath: UsageScanner.root.path)
+    /// Why the exact limits could not be read, for Settings; nil when they were.
+    private(set) var limitsProblem: ClaudeLimitsClient.Problem?
+
+    weak var settings: IslandSettings?
 
     private let scanner = UsageScanner()
+    private let limits = ClaudeLimitsClient()
     private var timer: Timer?
 
     /// Slow background refresh while the System tab is closed, so the
@@ -70,7 +101,15 @@ final class ClaudeUsage {
 
     private func refresh() {
         Task {
-            let fresh = await scanner.scan()
+            var fresh = await scanner.scan()
+            if settings?.claudeAccountLimits ?? true {
+                // Once a minute while the System tab is open, else every five.
+                if let exact = await limits.fetch(minInterval: timer != nil ? 60 : 300) { fresh.apply(exact) }
+                let problem = await limits.problem
+                if problem != limitsProblem { limitsProblem = problem }
+            } else if limitsProblem != nil {
+                limitsProblem = nil
+            }
             if fresh != today { withAnimation(.spring(response: 0.4, dampingFraction: 1)) { today = fresh } }
             CloudSync.shared.publishClaude(fresh)
         }
@@ -240,8 +279,9 @@ struct ClaudeTile: View {
     }
 }
 
-/// "Session · resets in 2h 14m", with a bar for how much of the five hours
-/// has gone. Ticks once a minute on its own.
+/// "Session · resets in 2h 14m", with a bar for how much of the limit is
+/// used (or, estimated, how much of the five hours has gone), and the week.
+/// Ticks on its own.
 struct SessionLine: View {
     let snapshot: ClaudeUsage.Snapshot
     let accent: Color
@@ -249,36 +289,65 @@ struct SessionLine: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = context.date
-            if let start = snapshot.sessionStart, let end = snapshot.sessionEnd, now < end {
-                let elapsed = now.timeIntervalSince(start) / ClaudeUsage.sessionLength
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let start = snapshot.sessionStart, let end = snapshot.sessionEnd, now < end {
+                    let elapsed = now.timeIntervalSince(start) / ClaudeUsage.sessionLength
+                    let used = snapshot.sessionPercent.map { $0 / 100 } ?? elapsed
                     HStack(spacing: 4) {
                         Label(Self.remaining(end.timeIntervalSince(now)), systemImage: "arrow.clockwise")
                             .labelStyle(.titleAndIcon)
                             .foregroundStyle(.white.opacity(0.85))
                             .lineLimit(1)
-                            .help("Time until this Claude session resets")
+                            .help(snapshot.exact
+                                  ? "When Claude resets this session, from your Claude account"
+                                  : "Estimated from Claude Code's logs; use on claude.ai is not counted")
                         Spacer(minLength: 2)
                         Text(end, format: .dateTime.hour().minute())
                             .foregroundStyle(.white.opacity(0.45))
                             .lineLimit(1)
                     }
                     .font(.system(size: 10, weight: .semibold))
-                    ProgressView(value: min(1, max(0, elapsed)))
-                        .tint(accent)
+                    ProgressView(value: min(1, max(0, used)))
+                        .tint(snapshot.sessionPercent.map { $0 >= 90 } == true ? .orange : accent)
                         .controlSize(.mini)
-                    Text("\(ClaudeTile.compact(snapshot.sessionTokens)) this session · \(snapshot.sessionReplies) replies")
+                    Text(detail)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .lineLimit(1)
+                } else {
+                    Text("No session running — the next message starts one")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white.opacity(0.35))
                         .lineLimit(1)
                 }
-            } else {
-                Text("No session running — the next message starts one")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .lineLimit(1)
+                if let week = weekLine {
+                    Text(week)
+                        .font(.system(size: 10, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(snapshot.weekPercent.map { $0 >= 90 } == true ? 0.85 : 0.45))
+                        .lineLimit(1)
+                        .help("Claude's weekly limit, from your Claude account")
+                }
             }
         }
+    }
+
+    private var detail: String {
+        let tokens = "\(ClaudeTile.compact(snapshot.sessionTokens)) this session"
+        if let percent = snapshot.sessionPercent {
+            return "\(Int(percent.rounded()))% used · \(tokens)"
+        }
+        return "\(tokens) · \(snapshot.sessionReplies) replies · estimated"
+    }
+
+    private var weekLine: String? {
+        guard let percent = snapshot.weekPercent else { return nil }
+        var line = "Week \(Int(percent.rounded()))%"
+        if let opus = snapshot.opusWeekPercent { line += " · Opus \(Int(opus.rounded()))%" }
+        if let reset = snapshot.weekResets {
+            line += " · resets \(reset.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
+        }
+        return line
     }
 
     static func remaining(_ seconds: TimeInterval) -> String {

@@ -53,6 +53,12 @@ data class ClaudeStatus(
     val sessionEnd: java.time.Instant?,
     val model: String,
     val updatedAt: java.time.Instant?,
+    /** True when the session and week come from the Claude account, not estimated from logs. */
+    val exact: Boolean = false,
+    /** Share of the 5-hour limit used, 0..100. */
+    val sessionPercent: Double? = null,
+    val weekPercent: Double? = null,
+    val weekResets: java.time.Instant? = null,
 )
 
 /**
